@@ -1,0 +1,6 @@
+{
+  "name": "RYUZY Studio - Production OS",
+  "description": "Real-time animation production management operating system with video approval portal, YouTube Unlisted integration, timecode annotations, spreadsheet sync, and timeline tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
