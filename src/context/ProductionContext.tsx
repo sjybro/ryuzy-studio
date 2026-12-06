@@ -13,7 +13,9 @@ import {
   TerminologyConfig,
   UnitNaming,
   GroupNaming,
-  TimecodeAnnotation
+  TimecodeAnnotation,
+  WorkspaceData,
+  WorkspaceSnapshot
 } from '../types';
 import { 
   initialCuts, 
@@ -27,11 +29,15 @@ import {
 } from '../data/initialData';
 import { fetchLiveGoogleSheetData, detectGoogleSheetChanges, SheetChangeDiff } from '../services/googleSheetsSync';
 import { playLiveSheetUpdateChime, playAlertChime, playApprovalChime } from '../utils/soundEffects';
+import { useTeamSync } from './useTeamSync';
 import { requestDesktopNotificationPermission, showDesktopNotification } from '../utils/desktopNotification';
 
 export type ActiveTab = 'Dashboard' | 'Production Table' | 'Video Approval' | 'Timeline' | 'Workload' | 'Board' | 'Overview';
 
 interface ProductionContextType {
+  isShared: boolean;
+  teamSync: ReturnType<typeof useTeamSync>;
+
   // Terminology Preferences (Cut vs Shot vs Section / Sequence vs Section vs Batch vs Act)
   terminology: TerminologyConfig;
   setTerminology: (config: TerminologyConfig) => void;
@@ -149,7 +155,7 @@ interface ProductionContextType {
 
 const ProductionContext = createContext<ProductionContextType | undefined>(undefined);
 
-export const ProductionProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+export const ProductionProvider: React.FC<{ children: ReactNode; sharedWorkspace?: WorkspaceSnapshot }> = ({ children, sharedWorkspace }) => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('Dashboard');
   const [isDark, setIsDark] = useState<boolean>(true);
 
@@ -257,6 +263,7 @@ export const ProductionProvider: React.FC<{ children: ReactNode }> = ({ children
 
   // Projects, episodes, and cuts share one persisted snapshot.
   const [savedWorkspace] = useState(() => {
+    if (sharedWorkspace) return sharedWorkspace.data as WorkspaceData & { projectId?: string; episodeId?: string };
     try {
       const saved = JSON.parse(localStorage.getItem('ryuzy_workspace_v1') || 'null');
       if (Array.isArray(saved?.projects) && saved.projects.length &&
@@ -288,28 +295,48 @@ export const ProductionProvider: React.FC<{ children: ReactNode }> = ({ children
       timecodeAnnotations: c.timecodeAnnotations || [],
     }))
   );
-  const [artists, setArtists] = useState<Artist[]>(initialArtists);
+  const [artists, setArtists] = useState<Artist[]>(savedWorkspace?.artists ?? initialArtists);
   const [selectedCutIds, setSelectedCutIds] = useState<string[]>([]);
   const [selectedCutForDetail, setSelectedCutForDetail] = useState<ProductionCut | null>(null);
 
-  const [timelineData, setTimelineData] = useState<TimelineSequence[]>(initialTimelineData);
+  const [timelineData, setTimelineData] = useState<TimelineSequence[]>(savedWorkspace?.timeline ?? initialTimelineData);
   const [sheetsConfig, setSheetsConfig] = useState<GoogleSheetsConfig>(initialGoogleSheetsConfig);
   const [notifications, setNotifications] = useState<NotificationItem[]>(initialNotifications);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(savedWorkspace?.auditLogs ?? initialAuditLogs);
+  const sharedData = React.useMemo(() => ({
+    projects, episodes, cuts, artists, timeline: timelineData, auditLogs,
+  }), [projects, episodes, cuts, artists, timelineData, auditLogs]);
+
+  const teamSync = useTeamSync(sharedWorkspace, sharedData, data => {
+    const nextProject = data.projects.find(project => project.id === currentProject.id) ?? data.projects[0];
+    setProjects(data.projects);
+    setEpisodes(data.episodes);
+    setCuts(data.cuts);
+    setArtists(data.artists);
+    setTimelineData(data.timeline);
+    setAuditLogs(data.auditLogs);
+    setCurrentProjectState(nextProject);
+    if (!data.episodes.some(episode => episode.projectId === nextProject.id && episode.id === currentEpisode)) {
+      setCurrentEpisodeState(nextProject.currentEpisodeId);
+    }
+    setSelectedCutForDetail(selected => selected ? data.cuts.find(cut => cut.id === selected.id) ?? null : null);
+  });
+
   const [isSimulatingLive, setIsSimulatingLive] = useState<boolean>(false);
   const [latestToast, setLatestToast] = useState<NotificationItem | null>(null);
 
   const [workspaceSaveFailed, setWorkspaceSaveFailed] = useState(false);
   useEffect(() => {
+    if (sharedWorkspace) return;
     try {
       localStorage.setItem('ryuzy_workspace_v1', JSON.stringify({
-        projects, episodes, cuts, auditLogs, projectId: currentProject.id, episodeId: currentEpisode,
+        ...sharedData, projectId: currentProject.id, episodeId: currentEpisode,
       }));
       setWorkspaceSaveFailed(false);
     } catch {
       setWorkspaceSaveFailed(true);
     }
-  }, [projects, episodes, cuts, auditLogs, currentProject.id, currentEpisode]);
+  }, [sharedWorkspace, sharedData, currentProject.id, currentEpisode]);
 
   const [selectedApprovalCutId, setSelectedApprovalCutId] = useState<string | null>(null);
 
@@ -1359,6 +1386,8 @@ export const ProductionProvider: React.FC<{ children: ReactNode }> = ({ children
   return (
     <ProductionContext.Provider
       value={{
+        isShared: Boolean(sharedWorkspace),
+        teamSync,
         terminology,
         setTerminology,
         updateTerminology,

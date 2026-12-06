@@ -1,12 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Film, Upload } from 'lucide-react';
+import React, { useState } from 'react';
+import { Check, Upload } from 'lucide-react';
 import { useProduction } from '../context/ProductionContext';
-import { readReviewVideo, saveReviewVideo } from '../services/reviewMedia';
+import { saveReviewVideo } from '../services/reviewMedia';
+import { teamApi } from '../services/teamApi';
+import { ReviewPlayer, field, button, primary } from './ReviewPlayer';
+import { ReviewLinkControl } from './ReviewLinkControl';
 import type { ProductionCut } from '../types';
-
-const field = 'w-full rounded-lg border border-slate-700 bg-[#1A1D23] px-3 py-2 text-sm';
-const button = 'inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-sm hover:bg-slate-800 disabled:opacity-40';
-const primary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-[#00dce5] px-4 py-2 text-sm font-semibold text-[#003739] hover:bg-[#63f7ff] disabled:opacity-40';
 
 export function VideoApprovalView() {
   const { cuts, currentProject, currentEpisode, selectedApprovalCutId, setSelectedApprovalCutId } = useProduction();
@@ -32,7 +31,7 @@ export function VideoApprovalView() {
 }
 
 function CutReview({ cut, fps }: { cut: ProductionCut; fps: number }) {
-  const { uploadVideoToCut, moveCut, addTimecodeAnnotation, resolveTimecodeAnnotation } = useProduction();
+  const { uploadVideoToCut, moveCut, addTimecodeAnnotation, resolveTimecodeAnnotation, isShared, teamSync } = useProduction();
   const [historyVersion, setHistoryVersion] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [attachmentError, setAttachmentError] = useState('');
@@ -57,7 +56,8 @@ function CutReview({ cut, fps }: { cut: ProductionCut; fps: number }) {
       if (hasFile && link) throw new Error('Choose a video file or enter a link.');
       if (hasFile) {
         if (!file.type.startsWith('video/')) throw new Error('Choose a video file supported by your browser.');
-        videoUrl = await saveReviewVideo(file);
+        videoUrl = isShared ? (await teamApi<{ url: string }>('/api/media', { method: 'POST', body: file })).url
+          : await saveReviewVideo(file);
       } else {
         const url = URL.canParse(link) ? new URL(link) : null;
         if (!url || url.protocol !== 'https:' || url.username || url.password) {
@@ -105,10 +105,11 @@ function CutReview({ cut, fps }: { cut: ProductionCut; fps: number }) {
         <label className="text-sm">Video file<input className={field} type="file" name="video" accept="video/*" disabled={submitting} /></label>
         <label className="text-sm">Or direct video URL<input className={field} type="url" name="link" placeholder="https://…/review.mp4" disabled={submitting} /></label>
         <label className="text-sm sm:col-span-2">Version notes<textarea className={field} rows={2} name="notes" disabled={submitting} /></label>
-        <p className="text-sm text-slate-400">Files and feedback are saved in this browser.</p>
+        <p className="text-sm text-slate-400">{isShared ? 'Files up to 100 MB are stored in the team workspace.' : 'Files and feedback are saved in this browser.'}</p>
         <button className={primary + ' justify-self-end'} disabled={submitting}>{submitting ? 'Saving…' : 'Send to review queue'}</button>
         {attachmentError && <p role="alert" className="text-sm text-red-300 sm:col-span-2">{attachmentError}</p>}
       </form>}
+      {isShared && source && <ReviewLinkControl key={version} cutId={cut.id} version={version} synced={teamSync.status === 'synced'} />}
       {history?.notes && <p className="text-sm text-slate-300">{history.notes}</p>}
       <ReviewPlayer key={`${version}:${source}`} source={source} fps={fps} annotations={annotations}
         onResolve={id => resolveTimecodeAnnotation(cut.id, id)}
@@ -120,103 +121,6 @@ function CutReview({ cut, fps }: { cut: ProductionCut; fps: number }) {
           <button className={primary} disabled={cut.approvalStatus === 'Approved'} onClick={() => moveCut(cut.id, 'Done', `Approved ${version}`)}><Check size={16} /> Approve {version}</button>
         </div>}
       </ReviewPlayer>
-    </div>
-  );
-}
-
-type Annotation = NonNullable<ProductionCut['timecodeAnnotations']>[number];
-
-function ReviewPlayer({ source, fps, annotations, onResolve, onComment, children }: {
-  source?: string;
-  fps: number;
-  annotations: Annotation[];
-  onResolve: (id: string) => void;
-  onComment: (seconds: number, frame: number, timecode: string, author: string, text: string) => void;
-  children: React.ReactNode;
-}) {
-  const video = useRef<HTMLVideoElement>(null);
-  const [url, setUrl] = useState(source?.startsWith('https://') ? source : '');
-  const [error, setError] = useState('');
-  const [ready, setReady] = useState(false);
-  const [time, setTime] = useState(0);
-  const [text, setText] = useState('');
-  const frame = Math.floor(time * fps + 0.0001);
-  const pad = (value: number) => String(value).padStart(2, '0');
-  const timecode = `${pad(Math.floor(time / 60))}:${pad(Math.floor(time % 60))}.${pad(frame % fps)}`;
-
-  useEffect(() => {
-    if (!source?.startsWith('local-video:')) return;
-    let live = true;
-    let objectUrl = '';
-    readReviewVideo(source).then(blob => {
-      if (!live) return;
-      objectUrl = URL.createObjectURL(blob);
-      setUrl(objectUrl);
-    }).catch(() => {
-      if (live) setError('This video could not be loaded from browser storage.');
-    });
-    return () => {
-      live = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [source]);
-
-  function seek(seconds: number) {
-    const player = video.current;
-    if (!player || !ready) return;
-    player.pause();
-    player.currentTime = Math.min(player.duration, Math.max(0, seconds));
-    setTime(player.currentTime);
-  }
-
-  return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
-      <div className="space-y-3">
-        <div className="overflow-hidden rounded-xl border border-slate-800 bg-black">
-          {url ? <video ref={video} src={url} controls preload="metadata" playsInline
-            className="aspect-video w-full"
-            onLoadedMetadata={() => setReady(true)}
-            onTimeUpdate={event => setTime(event.currentTarget.currentTime)}
-            onError={() => { setReady(false); setError('Video unavailable. Check the link or submit a playable MP4 or WebM.'); }} /> :
-            <div className="flex aspect-video flex-col items-center justify-center gap-3 text-slate-400">
-              <Film size={32} /> {source?.startsWith('local-video:') && !error ? 'Loading video…' : 'No playable video for this version'}
-            </div>}
-          {error && <p role="alert" className="p-3 text-sm text-red-300">{error}</p>}
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <button className={button} disabled={!ready} aria-label="Previous frame" onClick={() => seek((frame - 1) / fps)}><ChevronLeft size={16} /></button>
-            <output className="font-mono text-sm text-[#00dce5]">{timecode}</output>
-            <button className={button} disabled={!ready} aria-label="Next frame" onClick={() => seek((frame + 1) / fps)}><ChevronRight size={16} /></button>
-          </div>
-          {ready && children}
-        </div>
-      </div>
-      <aside className="space-y-4 rounded-xl border border-slate-800 bg-[#111317] p-4">
-        <h2 className="font-semibold">Frame notes <span className="text-sm font-normal text-slate-400">· {annotations.filter(note => !note.resolved).length} open</span></h2>
-        <form className="space-y-2" onSubmit={event => {
-          event.preventDefault();
-          if (!ready || !text.trim()) return;
-          const name = String(new FormData(event.currentTarget).get('author') ?? '').trim();
-          if (!name) return;
-          onComment(time, frame, timecode, name, text.trim());
-          setText('');
-        }}>
-          <input className={field} name="author" aria-label="Reviewer name" placeholder="Reviewer name" maxLength={80} required />
-          <textarea className={field} aria-label="Frame note" placeholder={`Add a note at ${timecode}`} rows={3} value={text} onChange={event => setText(event.target.value)} onFocus={() => video.current?.pause()} maxLength={1500} required />
-          <button className={primary} disabled={!ready || !text.trim()}>Add frame note</button>
-        </form>
-        <ul className="max-h-[25rem] space-y-2 overflow-y-auto">
-          {annotations.map(note => <li key={note.id} className="space-y-2 rounded-lg border border-slate-800 p-3 text-sm">
-            <div className="flex items-center justify-between gap-2">
-              <button className="font-mono text-[#00dce5] disabled:text-slate-400" disabled={!ready} onClick={() => seek(note.seconds)}>{note.timecode}</button>
-              <button className="text-xs text-slate-300 underline" onClick={() => onResolve(note.id)}>{note.resolved ? 'Reopen' : 'Resolve'}</button>
-            </div>
-            <p className={`whitespace-pre-wrap break-words ${note.resolved ? 'text-slate-400 line-through' : ''}`}>{note.text}</p>
-            <p className="break-words text-xs text-slate-400">{note.author}</p>
-          </li>)}
-        </ul>
-      </aside>
     </div>
   );
 }

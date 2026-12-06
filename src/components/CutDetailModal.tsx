@@ -157,7 +157,7 @@ export const CutDetailModal: React.FC = () => {
                     allowFullScreen
                   />
                 </div>
-              ) : cut.videoUrl?.startsWith('https://') ? (
+              ) : cut.videoUrl?.startsWith('https://') || cut.videoUrl?.startsWith('/api/media/') ? (
                 <div className="w-full max-w-2xl aspect-video bg-black rounded-lg overflow-hidden shadow-2xl border border-[#2D333D]">
                   <video
                     src={cut.videoUrl}

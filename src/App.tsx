@@ -25,9 +25,12 @@ import { AuditHistoryModal } from './components/AuditHistoryModal';
 import { NotificationToast } from './components/NotificationToast';
 import { SettingsModal } from './components/SettingsModal';
 import { SupportModal } from './components/SupportModal';
+import { ClientReviewPage } from './components/ClientReviewPage';
+import { StudioGate } from './components/StudioGate';
 
-const MainLayout: React.FC = () => {
-  const { activeTab } = useProduction();
+const MainLayout: React.FC<{ signOut?: () => Promise<void> }> = ({ signOut }) => {
+  const { activeTab, isShared, teamSync } = useProduction();
+  const [signOutError, setSignOutError] = useState('');
   const [currentNav, setCurrentNav] = useState('episodes');
 
   const renderActiveView = () => {
@@ -64,6 +67,21 @@ const MainLayout: React.FC = () => {
         {/* Dynamic Main Workspace Container */}
         <main className="flex-1 mt-[56px] p-4 sm:p-6 overflow-y-auto min-h-[calc(100vh-56px)]">
           <div className="max-w-[1700px] mx-auto w-full">
+            {isShared && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 px-3 py-2 text-xs text-slate-300">
+              <span role="status">
+                {teamSync.status === 'synced' && 'Team workspace synced'}
+                {teamSync.status === 'saving' && 'Saving team changes…'}
+                {teamSync.status === 'offline' && 'Team server unavailable. Keep this tab open while it reconnects.'}
+                {teamSync.status === 'expired' && 'Session expired. Open the studio in a new tab and sign in to reconnect.'}
+                {teamSync.status === 'conflict' && `Conflicting edits on ${teamSync.conflictCount} items. Team versions are available for those items.`}
+              </span>
+              {teamSync.status === 'conflict' && <button className="underline" onClick={teamSync.resolveConflict}>Use team versions for conflicts</button>}
+              {signOut && <button className="underline disabled:opacity-40" disabled={teamSync.status !== 'synced'} onClick={() => {
+                setSignOutError('');
+                void signOut().catch(() => setSignOutError('Could not sign out. Try again.'));
+              }}>Sign out</button>}
+              {signOutError && <p role="alert" className="text-red-300">{signOutError}</p>}
+            </div>}
             {renderActiveView()}
           </div>
         </main>
@@ -86,9 +104,13 @@ const MainLayout: React.FC = () => {
 };
 
 export default function App() {
+  const token = window.location.pathname.match(/^\/review\/([A-Za-z0-9_-]{43})\/?$/)?.[1];
+  if (token) return <ClientReviewPage token={token} />;
   return (
-    <ProductionProvider>
-      <MainLayout />
-    </ProductionProvider>
+    <StudioGate>
+      {(workspace, signOut) => <ProductionProvider sharedWorkspace={workspace}>
+        <MainLayout signOut={signOut} />
+      </ProductionProvider>}
+    </StudioGate>
   );
 }

@@ -241,3 +241,31 @@ export interface FilterState {
   grade: string;
   animator: string;
 }
+
+export interface WorkspaceData {
+  projects: Project[];
+  episodes: Episode[];
+  cuts: ProductionCut[];
+  artists: Artist[];
+  timeline: TimelineSequence[];
+  auditLogs: AuditLog[];
+}
+
+export interface WorkspaceSnapshot {
+  revision: number;
+  data: WorkspaceData;
+}
+
+export interface ReviewLink {
+  token: string;
+  expiresAt: string;
+}
+
+export interface SharedReview {
+  cutCode: string;
+  version: string;
+  videoUrl: string;
+  fps: number;
+  annotations: TimecodeAnnotation[];
+  approvalStatus: ProductionCut['approvalStatus'] | null;
+}
